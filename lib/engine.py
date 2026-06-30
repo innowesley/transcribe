@@ -4,73 +4,69 @@ from pathlib import Path
 _CACHE_DIR = Path.home() / ".cache" / "whisper"
 _MODEL_CACHE = {}
 
-WHISPER_CANONICAL = {
-    "tiny": "tiny",
-    "base": "base",
-    "small": "small",
-    "medium": "medium",
-    "large": "large-v3",
-    "large-v3": "large-v3",
+ALIASES = {
     "turbo": "large-v3-turbo",
-    "large-v3-turbo": "large-v3-turbo",
 }
 
 
-def _cached_models() -> dict[str, Path]:
-    if not _CACHE_DIR.exists():
-        return {}
-    models = {}
-    for pt in sorted(_CACHE_DIR.glob("*.pt")):
-        name = pt.stem.replace("-", "_") if "-" in pt.stem else pt.stem
-        models[name] = pt
-    return models
+def _whisper_models() -> dict[str, str]:
+    import whisper
+    return dict(whisper._MODELS)
+
+
+def available_downloads() -> list[str]:
+    return sorted(_whisper_models().keys())
 
 
 def list_models() -> list[dict]:
-    models = _cached_models()
-    return [
-        {"name": name, "size_mb": round(f.stat().st_size / (1024 * 1024), 1), "path": str(f)}
-        for name, f in models.items()
-    ]
-
-
-def available_models() -> list[str]:
-    cached_stems = {pt.stem for pt in _CACHE_DIR.glob("*.pt")}
+    if not _CACHE_DIR.exists():
+        return []
     result = []
-    for canonical, file_stem in WHISPER_CANONICAL.items():
-        if file_stem in cached_stems:
-            if canonical not in result:
-                result.append(canonical)
+    for pt in sorted(_CACHE_DIR.glob("*.pt")):
+        file_stem = pt.stem
+        aliases = [k for k, v in ALIASES.items() if v == file_stem]
+        result.append({
+            "name": file_stem,
+            "aliases": aliases,
+            "file": pt.name,
+            "size_mb": round(pt.stat().st_size / (1024 * 1024), 1),
+            "path": str(pt),
+        })
     return result
 
 
 def resolve_model(name: str) -> str:
-    if name in WHISPER_CANONICAL:
-        cached_stems = {pt.stem for pt in _CACHE_DIR.glob("*.pt")}
-        file_stem = WHISPER_CANONICAL[name]
-        if file_stem in cached_stems:
-            return name
-    for pt in _CACHE_DIR.glob("*.pt"):
-        if pt.stem == name:
-            for cn, fs in WHISPER_CANONICAL.items():
-                if fs == pt.stem:
-                    return cn
-    avail = available_models()
-    raise ValueError(
-        f"Unknown model '{name}'. Choose from: {', '.join(avail)}"
-    )
+    resolved = ALIASES.get(name, name)
+    if (_CACHE_DIR / f"{resolved}.pt").exists():
+        return resolved
+    if resolved in _whisper_models():
+        return resolved
+    cached = sorted(pt.stem for pt in _CACHE_DIR.glob("*.pt"))
+    avail = available_downloads()
+    msg = f"Unknown model '{name}'."
+    if cached:
+        msg += f" Cached: {', '.join(cached)}"
+    if avail:
+        msg += f" Available: {', '.join(avail)}"
+    raise ValueError(msg)
 
 
-def load_model(name: str = "turbo"):
-    canonical = resolve_model(name)
-    if canonical not in _MODEL_CACHE:
+def load_model(name: str = "base"):
+    resolved = resolve_model(name)
+    if resolved not in _MODEL_CACHE:
+        cached = _CACHE_DIR / f"{resolved}.pt"
+        if not cached.exists():
+            raise FileNotFoundError(
+                f"Model '{resolved}' not cached at {cached}. "
+                f"Use 'py -m transcribe add-model {resolved}' to download it."
+            )
         import whisper
         warnings.filterwarnings("ignore")
-        _MODEL_CACHE[canonical] = whisper.load_model(canonical)
-    return _MODEL_CACHE[canonical]
+        _MODEL_CACHE[resolved] = whisper.load_model(resolved)
+    return _MODEL_CACHE[resolved]
 
 
-def transcribe_file(path: str, model_name: str = "turbo", language: str | None = None, verbose: bool = False) -> dict:
+def transcribe_file(path: str, model_name: str = "base", language: str | None = None, verbose: bool = False) -> dict:
     model = load_model(model_name)
     opts = {"verbose": verbose}
     if language:
