@@ -76,12 +76,21 @@ def _maybe_trim(src: Path, limit_minutes: float | None) -> Path:
     if limit_minutes is None:
         return src
     trimmed = Path("/tmp") / f"trim_{src.stem}{src.suffix}"
-    subprocess.run(
-        ["ffmpeg", "-y", "-i", str(src),
-         "-t", str(limit_minutes * 60),
-         "-c", "copy", str(trimmed)],
-        check=True, capture_output=True,
-    )
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(src),
+             "-t", str(limit_minutes * 60),
+             "-c", "copy", str(trimmed)],
+            check=True, capture_output=True,
+        )
+    except FileNotFoundError:
+        print("Error: ffmpeg not found. Install ffmpeg to use --limit.",
+              file=sys.stderr)
+        sys.exit(1)
+    except subprocess.CalledProcessError as e:
+        err = e.stderr.decode("utf-8", errors="replace") if e.stderr else str(e)
+        print(f"Error: ffmpeg failed: {err}", file=sys.stderr)
+        sys.exit(1)
     print(f"Trimmed to {limit_minutes} min: {trimmed.name}", file=sys.stderr)
     return trimmed
 
