@@ -7,6 +7,8 @@ import sys
 import time
 from pathlib import Path
 
+import questionary
+
 from .lib import engine
 from .lib import formats
 
@@ -106,6 +108,57 @@ def _save_partial(capture: TeeCapture | None, src: Path, model: str):
     print(f"\nInterrupted. Partial saved: {partial}", file=sys.stderr)
 
 
+def _ensure_model(args) -> bool:
+    model_path = engine._CACHE_DIR / f"{args.model}.pt"
+    if model_path.exists():
+        return True
+
+    if args.yes:
+        engine.download_model(args.model)
+        return True
+
+    cached = engine.list_models()
+    if not cached:
+        engine.download_model(args.model)
+        return True
+
+    choices = [
+        questionary.Choice(
+            title=f"Download '{args.model}'",
+            value="download",
+        ),
+    ]
+    for m in cached:
+        label = m["name"]
+        if m["aliases"]:
+            label += f"  [alias: {' | '.join(m['aliases'])}]"
+        choices.append(
+            questionary.Choice(
+                title=f"Use cached '{label}' ({m['size_mb']:.0f}MB)",
+                value=m["name"],
+            )
+        )
+    choices.append(questionary.Choice(title="Cancel", value="cancel"))
+
+    try:
+        result = questionary.select(
+            f"Model '{args.model}' not cached. What would you like to do?",
+            choices=choices,
+        ).ask()
+    except Exception:
+        result = None
+
+    if result == "download" or result is None:
+        engine.download_model(args.model)
+        return True
+    elif result == "cancel":
+        print("Cancelled.", file=sys.stderr)
+        return False
+    else:
+        args.model = result
+        return True
+
+
 def transcribe_one(src: Path, args):
     if not src.exists():
         print(f"Error: file not found: {src}", file=sys.stderr)
@@ -113,6 +166,9 @@ def transcribe_one(src: Path, args):
     if src.suffix.lower() not in SUPPORTED_EXTS:
         exts = ", ".join(sorted(SUPPORTED_EXTS))
         print(f"Warning: '{src.suffix}' may not be supported. Try: {exts}", file=sys.stderr)
+
+    if not _ensure_model(args):
+        return False
 
     fmts = [args.output] if args.output else ALL_FORMATS
     all_exist = all(_out_path(src, args.model, f).exists() for f in fmts)
@@ -255,15 +311,7 @@ def cmd_add_model(model_name, args):
         _show_available()
         sys.exit(1)
 
-    resolved = engine.ALIASES.get(model_name, model_name)
-    import whisper
-    print(f"Downloading model '{resolved}'...", file=sys.stderr)
-    try:
-        whisper.load_model(resolved, download_root=str(cache_dir))
-        print(f"Done. Model cached at {cache_dir}", file=sys.stderr)
-    except Exception as e:
-        print(f"Error downloading model '{resolved}': {e}", file=sys.stderr)
-        sys.exit(1)
+    engine.download_model(model_name)
 
 
 def main():
@@ -316,6 +364,8 @@ def main():
         help="List cached models and exit")
     parser.add_argument("-f", "--force", "--overwrite", action="store_true",
         help="Re-transcribe even if output exists")
+    parser.add_argument("-y", "--yes", action="store_true",
+        help="Auto-download model without prompt")
 
     args = parser.parse_args()
 

@@ -1,3 +1,4 @@
+import sys
 import warnings
 from pathlib import Path
 
@@ -33,6 +34,21 @@ def list_models() -> list[dict]:
             "path": str(pt),
         })
     return result
+
+
+def download_model(name: str) -> None:
+    resolved = ALIASES.get(name, name)
+    cached = _CACHE_DIR / f"{resolved}.pt"
+    if cached.exists():
+        return
+    import whisper
+    print(f"Downloading model '{resolved}'...", file=sys.stderr)
+    try:
+        whisper.load_model(resolved, download_root=str(_CACHE_DIR))
+        print(f"Done. Model cached at {_CACHE_DIR}", file=sys.stderr)
+    except Exception as e:
+        print(f"Error downloading model '{resolved}': {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 def resolve_model(name: str) -> str:
